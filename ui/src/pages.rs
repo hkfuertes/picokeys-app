@@ -63,11 +63,15 @@ pub fn Overview() -> Element {
     let mut winking = use_signal(|| false);
 
     let identify = move |_| async move {
-        let Some(d) = st.device.peek().clone() else { return };
+        let Some(d) = st.device.peek().clone().filter(|d| d.fido) else { return };
         winking.set(true);
         let _ = api::wink(&d.path).await;
         winking.set(false);
     };
+
+    if let Some(device) = st.device.read().as_ref().filter(|d| !d.fido) {
+        return rsx! { CcidOverview { device: device.clone() } };
+    }
 
     rsx! {
         PageHeader { title: "Overview", subtitle: "Your key at a glance.",
@@ -88,6 +92,38 @@ pub fn Overview() -> Element {
                 }
                 Skeleton { class: "mt-4 h-48 rounded-xl" }
             },
+        }
+    }
+}
+
+#[component]
+fn CcidOverview(device: types::Device) -> Element {
+    let mut info = use_resource(api::pico_info);
+    rsx! {
+        PageHeader { title: "Overview", subtitle: "Your smart card at a glance.",
+            Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm, onclick: move |_| info.restart(),
+                RefreshCw {} "Refresh"
+            }
+        }
+        Card { class: "mb-4",
+            CardHeader {
+                CardTitle { "{device.product}" }
+                CardDescription { "Smart card / CCID · Device, HSM and OpenPGP pages show the supported applets." }
+            }
+            CardContent {
+                p { class: "selectable break-all text-sm text-muted-foreground", {device.path.trim_start_matches("pcsc:")} }
+            }
+        }
+        match &*info.read() {
+            Some(Ok(i)) => rsx! {
+                div { class: "grid gap-4 sm:grid-cols-3",
+                    Stat { label: "Firmware", value: i.version.clone(), hint: i.product.clone(), icon: rsx! { Cpu {} } }
+                    Stat { label: "Chip", value: i.mcu.clone(), hint: String::new(), icon: rsx! { Cpu {} } }
+                    Stat { label: "Serial", value: i.serial.clone(), hint: String::new(), icon: rsx! { KeyRound {} } }
+                }
+            },
+            Some(Err(e)) => rsx! { ErrorBox { title: "Management information unavailable", msg: humanize(e) } },
+            None => rsx! { Skeleton { class: "h-28 rounded-xl" } },
         }
     }
 }
@@ -256,7 +292,7 @@ fn Unlock() -> Element {
 
     let submit = move |e: FormEvent| async move {
         e.prevent_default();
-        let Some(d) = st.device.peek().clone() else { return };
+        let Some(d) = st.device.peek().clone().filter(|d| d.fido) else { return };
         let p = pin.peek().clone();
         if p.is_empty() {
             return;
@@ -330,7 +366,7 @@ fn PasskeyList() -> Element {
     let mut saved = use_signal(|| None::<String>);
 
     let mut list = use_resource(move || async move {
-        let d = (st.device)()?;
+        let d = (st.device)().filter(|d| d.fido)?;
         let p = (st.pin)()?;
         Some(api::list_passkeys(&d.path, &p).await)
     });
@@ -622,7 +658,7 @@ pub fn PinPage() -> Element {
 
     let submit = move |e: FormEvent| async move {
         e.prevent_default();
-        let Some(d) = st.device.peek().clone() else { return };
+        let Some(d) = st.device.peek().clone().filter(|d| d.fido) else { return };
         let (cur, np) = (current.peek().clone(), new_pin.peek().clone());
         busy.set(true);
         error.set(None);

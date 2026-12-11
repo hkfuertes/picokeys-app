@@ -10,7 +10,7 @@ use icons::{Download, Upload};
 
 fn use_vault() -> Resource<Option<Result<types::VaultStatus, String>>> {
     let st = use_context::<AppState>();
-    use_resource(move || async move { Some(api::vault_status(&(st.device)()?.path).await) })
+    use_resource(move || async move { Some(api::vault_status(&(st.device)().filter(|d| d.fido)?.path).await) })
 }
 
 #[component]

@@ -18,6 +18,7 @@ use crate::ui::switch::Switch;
 
 #[component]
 pub fn DevicePage() -> Element {
+    let st = use_context::<AppState>();
     let mut info = use_resource(api::pico_info);
     rsx! {
         PageHeader { title: "Device", subtitle: "Pico Keys hardware and configuration.",
@@ -34,7 +35,9 @@ pub fn DevicePage() -> Element {
             },
         }
         RecoveryCard {}
-        FactoryReset {}
+        if st.device.read().as_ref().is_some_and(|d| d.fido) {
+            FactoryReset {}
+        }
     }
 }
 
@@ -366,7 +369,7 @@ fn FactoryReset() -> Element {
     let mut status = use_signal(|| None::<Result<(), String>>);
 
     let reset = move |_| async move {
-        let Some(d) = st.device.peek().clone() else { return };
+        let Some(d) = st.device.peek().clone().filter(|d| d.fido) else { return };
         busy.set(true);
         status.set(None);
         let r = api::fido_reset(&d.path).await;

@@ -1,7 +1,12 @@
 # Pico Key Manager
 
 A free, GPL-3.0 desktop manager for [pico-keys](https://www.picokeys.com/) devices
-(Pico FIDO first; Pico HSM and Pico OpenPGP planned. Pico-specific features talk to the pico-keys-sdk rescue applet and YKOATH over CCID (PC/SC)). Runs on macOS, Linux, and Windows.
+(Pico FIDO over HID; standalone Pico HSM and Pico OpenPGP over CCID/PC/SC).
+Pico-specific features talk to the pico-keys-sdk rescue applet and YKOATH over CCID (PC/SC).
+Runs on macOS, Linux, and Windows.
+
+When no FIDO device is connected, discovery uses the first Pico smart card, matching
+how the management commands select a card. FIDO-only pages are hidden for CCID devices.
 
 Stack: **Tauri 2** (native shell, Rust backend) + **Dioxus 0.7** (Rust → WASM UI) +
 **[rust-ui](https://rust-ui.com)** components + **Tailwind v4**. The webview renders on the GPU.

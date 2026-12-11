@@ -123,6 +123,22 @@ fn check_sw(sw: [u8; 2]) -> R<()> {
     }
 }
 
+/// ponytail: CCID-only fallback uses the same first-card selection as the management APIs;
+/// reader-scoped sessions are needed before supporting multiple simultaneous smart cards.
+pub fn list_devices() -> Vec<types::Device> {
+    info().map(|info| vec![ccid_device(info)]).unwrap_or_default()
+}
+
+fn ccid_device(info: PicoInfo) -> types::Device {
+    types::Device {
+        path: format!("pcsc:{}", info.serial),
+        product: info.product,
+        vid: info.phy.vid.unwrap_or(0),
+        pid: info.phy.pid.unwrap_or(0),
+        fido: false,
+    }
+}
+
 pub fn info() -> R<PicoInfo> {
     let card = Card::open()?;
     let sel = card.select()?;
@@ -327,6 +343,30 @@ pub fn reboot_bootsel() -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires one connected CCID-only Pico HSM"]
+    fn live_ccid_only_discovery() {
+        assert!(crate::fido::list_devices().is_empty());
+        let devices = tauri::async_runtime::block_on(crate::list_devices()).unwrap();
+        assert_eq!(devices.len(), 1);
+        assert!(!devices[0].fido);
+        assert_eq!(devices[0].product, "Pico HSM");
+        assert!(crate::hsm::status().is_ok());
+        let _busy = crate::DEVICE.lock().unwrap();
+        assert!(tauri::async_runtime::block_on(crate::list_devices()).is_err());
+    }
+
+    #[test]
+    fn ccid_only_device_is_not_a_fido_transport() {
+        let device = ccid_device(PicoInfo {
+            product: "Pico HSM".into(), serial: "7C19B1F16E200000".into(),
+            ..Default::default()
+        });
+        assert_eq!(device.path, "pcsc:7C19B1F16E200000");
+        assert_eq!(device.product, "Pico HSM");
+        assert!(!device.fido);
+    }
 
     #[test]
     fn phy_roundtrip_matches_firmware_layout() {

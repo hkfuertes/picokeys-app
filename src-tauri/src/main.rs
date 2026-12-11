@@ -38,8 +38,16 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 #[tauri::command]
 async fn list_devices() -> Result<Vec<Device>, String> {
-    // enumeration only, never opens the device: no lock needed
-    tauri::async_runtime::spawn_blocking(fido::list_devices).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(|| {
+        let devices = fido::list_devices();
+        if !devices.is_empty() {
+            return Ok(devices);
+        }
+        // Discovery selects the rescue applet: never interrupt an in-flight command.
+        // Returning an error keeps the UI's previous device list while the key is busy.
+        let _guard = DEVICE.try_lock().map_err(|_| "The key is busy".to_string())?;
+        Ok(pico::list_devices())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

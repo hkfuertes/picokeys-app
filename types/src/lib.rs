@@ -7,6 +7,8 @@ pub struct Device {
     pub product: String,
     pub vid: u16,
     pub pid: u16,
+    /// Whether this device supports FIDO commands over HID.
+    pub fido: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

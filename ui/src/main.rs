@@ -4,6 +4,7 @@ mod device;
 mod firmware;
 mod hsm;
 mod migrate;
+mod navigation;
 mod oath;
 mod otp;
 mod pages;
@@ -25,20 +26,7 @@ fn main() {
     dioxus::launch(App);
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Page {
-    Overview,
-    Passkeys,
-    Pin,
-    Device,
-    Oath,
-    Otp,
-    Firmware,
-    Ssh,
-    Pgp,
-    Hsm,
-    Admin,
-}
+pub use navigation::Page;
 
 /// App-wide state. Signals are `Copy`, so pages grab this via `use_context`.
 #[derive(Clone, Copy)]
@@ -57,7 +45,7 @@ fn App() -> Element {
     let mut scanned = use_signal(|| false);
     let page = use_signal(|| Page::Overview);
 
-    // Hot-plug: poll HID enumeration (cheap) and only touch state when it changes.
+    // Hot-plug: poll device discovery and only touch state when it changes.
     use_future(move || async move {
         loop {
             if let Ok(list) = api::list_devices().await
@@ -75,11 +63,12 @@ fn App() -> Element {
     });
 
     let info = use_resource(move || async move {
-        let d = device()?;
+        let d = device().filter(|d| d.fido)?;
         Some(api::fido_info(&d.path).await)
     });
 
     use_context_provider(|| AppState { device, info, pin });
+    let content_key = if page() == Page::Firmware { "firmware".to_string() } else { device().map(|d| d.path).unwrap_or_default() };
 
     rsx! {
         document::Stylesheet { href: CSS }
@@ -91,8 +80,11 @@ fn App() -> Element {
                 if device().is_none() && page() != Page::Firmware {
                     NoDevice { scanning: !scanned(), page }
                 } else {
-                    div { class: "mx-auto max-w-5xl px-8 py-8 animate-in fade-in duration-300",
-                        match page() {
+                    div {
+                        // Keep firmware progress mounted while the key reboots.
+                        key: "{content_key}",
+                        class: "mx-auto max-w-5xl px-8 py-8 animate-in fade-in duration-300",
+                        match page().for_device(device().is_some_and(|d| d.fido)) {
                             Page::Overview => rsx! { pages::Overview {} },
                             Page::Passkeys => rsx! { pages::Passkeys {} },
                             Page::Pin => rsx! { pages::PinPage {} },
@@ -115,9 +107,13 @@ fn App() -> Element {
 #[component]
 fn Sidebar(devices: Signal<Vec<Device>>, page: Signal<Page>) -> Element {
     let mut st = use_context::<AppState>();
-    let fw = match &*st.info.read() {
-        Some(Some(Ok(i))) => format!("Pico FIDO {}", i.firmware),
-        _ => "Pico FIDO".into(),
+    let fw = if st.device.read().as_ref().is_some_and(|d| d.fido) {
+        match &*st.info.read() {
+            Some(Some(Ok(i))) => format!("Pico FIDO {}", i.firmware),
+            _ => "FIDO / HID".into(),
+        }
+    } else {
+        "Smart card / CCID".into()
     };
     rsx! {
         aside { class: "flex w-64 shrink-0 flex-col border-r bg-muted/40 px-3 py-4",
@@ -160,7 +156,7 @@ fn Sidebar(devices: Signal<Vec<Device>>, page: Signal<Page>) -> Element {
                                 div { class: "min-w-0",
                                     div { class: "truncate text-sm font-medium", "{d.product}" }
                                     div { class: "truncate text-[11px] text-muted-foreground",
-                                        if active { "{fw}" } else { "{d.vid:04X}:{d.pid:04X}" }
+                                        if active { "{fw}" } else if d.fido { "{d.vid:04X}:{d.pid:04X}" } else { "Smart card / CCID" }
                                     }
                                 }
                             }
@@ -170,7 +166,7 @@ fn Sidebar(devices: Signal<Vec<Device>>, page: Signal<Page>) -> Element {
             }
 
             // nav
-            div { class: "px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground", "FIDO" }
+            div { class: "px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground", "Key" }
             nav { class: "flex flex-col gap-0.5",
                 NavItem { page, target: Page::Overview, label: "Overview", icon: rsx! { LayoutDashboard {} } }
                 NavItem { page, target: Page::Passkeys, label: "Passkeys", icon: rsx! { KeyRound {} } }
@@ -199,7 +195,12 @@ fn Sidebar(devices: Signal<Vec<Device>>, page: Signal<Page>) -> Element {
 
 #[component]
 fn NavItem(page: Signal<Page>, target: Page, label: &'static str, icon: Element) -> Element {
-    let active = page() == target;
+    let st = use_context::<AppState>();
+    let fido = st.device.read().as_ref().is_some_and(|d| d.fido);
+    if target.for_device(fido) != target {
+        return rsx! {};
+    }
+    let active = page().for_device(fido) == target;
     let cls = if active {
         "bg-primary/10 text-primary font-medium"
     } else {
@@ -228,7 +229,7 @@ fn NoDevice(scanning: bool, page: Signal<Page>) -> Element {
             div { class: "space-y-1.5",
                 h1 { class: "text-xl font-semibold", "Plug in your Pico Key" }
                 p { class: "max-w-sm text-sm text-muted-foreground",
-                    "Connect a key running Pico FIDO. It will show up here automatically."
+                    "Connect a key running Pico FIDO, Pico HSM or Pico OpenPGP. It will show up here automatically."
                 }
             }
             div { class: "flex items-center gap-2 text-xs text-muted-foreground",

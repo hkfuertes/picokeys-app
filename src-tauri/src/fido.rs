@@ -25,7 +25,7 @@ pub fn list_devices() -> Vec<Device> {
     let mut v: Vec<Device> = get_fidokey_devices()
         .into_iter()
         .filter_map(|d| match d.param {
-            HidParam::Path(path) => Some(Device { path, product: d.product_string, vid: d.vid, pid: d.pid }),
+            HidParam::Path(path) => Some(Device { path, product: d.product_string, vid: d.vid, pid: d.pid, fido: true }),
             _ => None,
         })
         .collect();
